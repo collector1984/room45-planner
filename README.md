@@ -48,3 +48,5 @@ py -m unittest discover -s tests -p test_python.py
 ```
 
 Node 測試供開發時使用；一般使用者不需安裝 Node。規則與驗收案例見 `SPEC.md`。
+
+Room45 網頁版 v0.7
