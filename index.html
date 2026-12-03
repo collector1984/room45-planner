@@ -5,11 +5,11 @@
 </style></head><body><main>
 <h1>45° 房間配置器</h1><small>正交視角，俯角 45°、水平轉角 45°。房間與物件尺寸用「格」表示。</small>
 <section class="panel row"><label>房寬 <input id="rw" type="number" min="2" max="24" step="1" value="12"></label><label>房深 <input id="rd" type="number" min="2" max="24" step="1" value="9"></label><label>物件寬 <input id="w" type="number" min="0.1" max="24" step="0.1" value="3"></label><label>深 <input id="d" type="number" min="0.1" max="24" step="0.1" value="2"></label><label>高 <input id="h" type="number" min="0.1" max="24" step="0.1" value="1"></label></section>
-<section class="panel"><div id="palette" class="row" aria-label="物件種類"></div><p>先選物件，再點地板放置。門只能放在牆面上；物件不能互相重疊。</p></section>
+<section class="panel"><div id="palette" class="row" aria-label="物件種類"></div><label>新增物件顏色 <input id="new-color" type="color" value="#b58ab6"></label><p>先選物件，再點地板放置。門只能放在牆面上；物件不能互相重疊。</p></section>
 <section class="panel"><div id="arrows" class="row" aria-label="出口方向"><span>出口方向：</span></div><small>選方向後點橘色地面，或點它旁邊的邊緣地板；箭頭會出現在地板外。</small></section>
 <section class="panel row" aria-label="操作模式"><button id="place" aria-pressed="true">放置</button><button id="select" aria-pressed="false">選取／拖動</button><button id="erase" aria-pressed="false">擦除地板</button><button id="restore" aria-pressed="false">補回地板</button></section>
 <p id="status" role="status"></p>
 <div class="canvas-wrap"><canvas id="canvas" width="1100" height="760" aria-label="45 度房間配置圖"></canvas></div>
 <section class="panel row"><button id="add">放在中央</button><button id="delete">刪除選取項目</button><button id="save">下載配置 JSON</button><label class="file">讀取配置 JSON<input id="load" type="file" accept=".json,application/json"></label><button id="png">匯出 A1111 PNG</button></section>
-<section class="panel"><strong>已放置物件與出口</strong><ul id="items"></ul><div class="row"><label>顯示名稱 <input id="label" type="text" maxlength="30"></label><label>物件說明 <textarea id="description" maxlength="300" placeholder="例如：胡桃木矮櫃，雙開門，表面有黃銅把手"></textarea></label><button id="rename">更新名稱與說明</button></div></section>
+<section class="panel"><strong>已放置物件與出口</strong><ul id="items"></ul><div class="row"><label>顯示名稱 <input id="label" type="text" maxlength="30"></label><label>物件說明 <textarea id="description" maxlength="300" placeholder="例如：胡桃木矮櫃，雙開門，表面有黃銅把手"></textarea></label><button id="rename">更新名稱與說明</button><label>變更物件顏色 <input id="object-color" type="color" disabled></label></div></section>
 <script src="model.js"></script><script src="app.js"></script></main></body></html>

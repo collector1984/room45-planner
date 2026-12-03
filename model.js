@@ -38,6 +38,10 @@
       if(!specs[o.name]||!['x','y','w','d','h'].every(k=>number(o[k]))||o.x<0||o.y<0||o.w<=0||o.d<=0||o.h<=0||o.x+o.w>s.room[0]+1e-8||o.y+o.d>s.room[1]+1e-8)throw Error('物件尺寸或位置不正確');
       o.label=o.label==='方塊'?'牆面':(o.label||o.name);o.description=o.description||'';
       if(typeof o.label!=='string'||!o.label.trim()||o.label.length>30||typeof o.description!=='string')throw Error('物件名稱或說明不正確');
+      if (!('color' in o)) o.color = specs[o.name].color;
+      if (typeof o.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(o.color) || o.color.length !== 7) {
+        throw Error('物件顏色不正確');
+      }
       s.objects.push(o);
     }
     if(s.objects.some((o,i)=>!canPlace(o,s.objects,i)))throw Error('配置含重疊物件，或門沒有完整放在牆面上');
