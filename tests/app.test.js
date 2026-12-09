@@ -66,6 +66,36 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  await page.click('#arrows button[data-direction="→"]');await tap(11.5,4.5);
  assert.equal(await page.evaluate(()=>state.arrows.length),1);
 
+ // shapes: two half circles snap into a circle, rotation, stacking limits
+ const shapeBtn=name=>page.click(`#shapes button[data-shape="${name}"]`);
+ await page.click('#palette button[data-kind="物件"]');await shapeBtn('semi');await create('圓桌',2,1,1);
+ assert.equal(await page.textContent('#rotlabel'),'弧朝右上');
+ await tap(5.5,0.8);await page.click('#newrotate');await page.click('#newrotate');
+ assert.equal(await page.textContent('#rotlabel'),'弧朝左下');
+ await tap(5.5,2.0);
+ o=(await objects()).filter(v=>v.label==='圓桌');
+ assert.equal(o.length,2);assert.deepEqual(o.map(v=>[v.shape,v.rot]),[['semi',0],['semi',2]]);
+ assert(o[0].group&&o[0].group===o[1].group,'two halves merged into one circle');
+ assert.equal(o[1].y-o[0].y,1,'snapped flat side to flat side');
+ // rotate the second half: it detaches; a full turn joins it again
+ await page.locator('#items button').filter({hasText:'圓桌'}).nth(1).click();
+ await page.click('#rotate');o=(await objects()).filter(v=>v.label==='圓桌');
+ assert.equal(o[1].rot,3);assert.equal(o[1].w,1);assert(!o[0].group&&!o[1].group,'detached after turning');
+ for(let n=0;n<3;n++)await page.click('#rotate');
+ o=(await objects()).filter(v=>v.label==='圓桌');assert.equal(o[1].rot,2);assert(o[0].group&&o[0].group===o[1].group,'joined again');
+ // a circle may stand on a table, but nothing stands on the circle
+ await shapeBtn('circle');await create('杯2',1,1,.5);await tap(8.5,3,1.5);
+ o=await objects();assert.equal(o.at(-1).shape,'circle');assert.equal(o.at(-1).z,1.5);
+ assert.equal(await page.isDisabled('#rotate'),true,'circles have no direction');
+ await shapeBtn('rect');await create('箱2',1,1,1);const count=o.length;await tap(8.5,3,2);
+ assert.match(await status(),/只有矩形/);assert.equal((await objects()).length,count);
+ // a shortcut remembers the shape and direction
+ await page.click('#manage');await page.click('#manage');
+ await page.click('#presets button:text-is("圓桌")');
+ assert.equal(await page.textContent('#rotlabel'),'弧朝左下');
+ // a rectangle cannot be turned into a shape other than rectangle for walls and doors
+ await page.click('#palette button[data-kind="牆面"]');assert.equal(await page.isVisible('#shapes'),false);
+
  // reload keeps everything; PNG downloads
  const before=await page.evaluate(()=>JSON.stringify(state));
  await page.reload();assert.equal(await page.evaluate(()=>JSON.stringify(state)),before);

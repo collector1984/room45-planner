@@ -4,9 +4,12 @@ const el=id=>document.getElementById(id),fields=Object.fromEntries(['rw','rd','w
 function makeLayer(){const layer=document.createElement('canvas');layer.width=canvas.width;layer.height=canvas.height;return layer}
 const wallLayer=makeLayer(),wallCtx=wallLayer.getContext('2d'),WALL_OPACITY=0.4;
 const say=message=>{el('status').textContent=message};
-let state={room:[12,9],objects:[],holes:[],arrows:[],presets:[]},selected=null,kind='物件',direction=null,mode='place',drag=null,removing=false,scale=48,origin={x:550,y:110};
+let state={room:[12,9],objects:[],holes:[],arrows:[],presets:[]},selected=null,kind='物件',shape='rect',newRot=0,direction=null,mode='place',drag=null,removing=false,scale=48,origin={x:550,y:110};
 const a=Math.SQRT1_2,clamp=(v,min,max)=>Math.min(max,Math.max(min,v)),round1=v=>Math.round(v*10)/10,tidy=v=>Math.round(v*1e6)/1e6;
 const near=(p,q)=>Math.abs(p-q)<1e-6;
+const SHAPE_NAMES={rect:'矩形',circle:'圓形',semi:'半圓',rtri:'直角三角',itri:'等腰三角'};
+const SHAPE_SIZE={rect:[2,1],circle:[1,1],semi:[2,1],rtri:[2,2],itri:[2,2]};
+const TURN_NAMES={semi:['弧朝右上','弧朝右下','弧朝左下','弧朝左上'],rtri:['直角在上','直角在右','直角在下','直角在左'],itri:['尖朝右上','尖朝右下','尖朝左下','尖朝左上']};
 
 /* ---------- projection and drawing ---------- */
 function fit(){
@@ -20,36 +23,68 @@ function unproject(p,z=0){const dx=(p.x-origin.x)/(scale*a),dy=(p.y+scale*a*z-or
 function point(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height}}
 function trace(c,pts){c.beginPath();c.moveTo(pts[0].x,pts[0].y);for(const p of pts.slice(1))c.lineTo(p.x,p.y);c.closePath()}
 function polygon(c,pts,fill,stroke='#555',width=1){trace(c,pts);c.fillStyle=fill;c.fill();c.lineWidth=width;c.strokeStyle=stroke;c.stroke()}
-function facePoints(o){const {x,y,w,d}=o,z=o.z||0,t=z+o.h,p1=project(x+w,y,z),p2=project(x+w,y+d,z),p3=project(x,y+d,z),t0=project(x,y,t),t1=project(x+w,y,t),t2=project(x+w,y+d,t),t3=project(x,y+d,t);return[[p1,p2,t2,t1],[p3,p2,t2,t3],[t0,t1,t2,t3]]}
+const EPS=1e-6,visible=n=>n[0]+n[1]>EPS;
 function shade(hex,m){const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));return `rgb(${rgb.map(v=>clamp(Math.round(v*m),0,255)).join(',')})`}
-
-// Visible edges of one box, leaving out the seams inside a merged object.
-function edges(o,mates){
- const {x,y,w,d}=o,z=o.z||0,t=z+o.h,x1=x+w,y1=y+d,out=[];
- const cut=(from,to,hidden,make)=>{let parts=[[from,to]];for(const [s,e] of hidden)parts=parts.flatMap(([p,q])=>e<=p||s>=q?[[p,q]]:[[p,s],[e,q]].filter(([m,n])=>n-m>1e-6));parts.forEach(([p,q])=>out.push(make(p,q)))};
- const along=(test,axis,len)=>mates.filter(test).map(m=>[m[axis],m[axis]+m[len]]);
- const west=along(m=>near(m.x+m.w,x),'y','d'),east=along(m=>near(m.x,x1),'y','d'),north=along(m=>near(m.y+m.d,y),'x','w'),south=along(m=>near(m.y,y1),'x','w');
- cut(y,y1,west,(p,q)=>[[x,p,t],[x,q,t]]);cut(y,y1,east,(p,q)=>[[x1,p,t],[x1,q,t]]);
- cut(x,x1,north,(p,q)=>[[p,y,t],[q,y,t]]);cut(x,x1,south,(p,q)=>[[p,y1,t],[q,y1,t]]);
- cut(y,y1,east,(p,q)=>[[x1,p,z],[x1,q,z]]);cut(x,x1,south,(p,q)=>[[p,y1,z],[q,y1,z]]);
- const post=(px,py,hidden)=>{if(!mates.some(hidden))out.push([[px,py,z],[px,py,t]])};
- post(x1,y,m=>near(m.y+m.d,y)&&near(m.x+m.w,x1));
- post(x1,y1,m=>(near(m.y,y1)&&near(m.x+m.w,x1))||(near(m.x,x1)&&near(m.y+m.d,y1)));
- post(x,y1,m=>near(m.x+m.w,x)&&near(m.y+m.d,y1));
- return out;
+// Footprint edges with their outward unit normals.
+function edgeInfo(P){return P.map((p,k)=>{const q=P[(k+1)%P.length],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy)||1;return{p,q,n:[dy/len,-dx/len]}})}
+// Screen outlines of the faces the camera can see: the top and every side whose outward normal points toward it.
+function faces(o){
+ const z=o.z||0,t=z+o.h,info=edgeInfo(M.footprint(o));
+ return{top:info.map(e=>project(e.p[0],e.p[1],t)),sides:info.filter(e=>visible(e.n)).map(e=>[project(e.p[0],e.p[1],z),project(e.q[0],e.q[1],z),project(e.q[0],e.q[1],t),project(e.p[0],e.p[1],t)])}
+}
+function subtract(lo,hi,cuts){let parts=[[lo,hi]];for(const [s,e] of cuts)parts=parts.flatMap(([p,q])=>e<=p||s>=q?[[p,q]]:[[p,s],[e,q]].filter(([m,n])=>n-m>EPS));return parts}
+// Stretches of each straight edge that lie against a joined neighbour (no line is drawn there).
+function seams(info,mates){
+ return info.map(e=>{
+  const horiz=Math.abs(e.p[1]-e.q[1])<EPS,vert=Math.abs(e.p[0]-e.q[0])<EPS;
+  if(!horiz&&!vert)return null;
+  const i=horiz?0:1,c=horiz?e.p[1]:e.p[0],out=[];
+  for(const m of mates)for(const f of edgeInfo(M.footprint(m))){
+   if(horiz?Math.abs(f.p[1]-f.q[1])>=EPS:Math.abs(f.p[0]-f.q[0])>=EPS)continue;
+   if(Math.abs((horiz?f.p[1]:f.p[0])-c)>EPS||e.n[0]*f.n[0]+e.n[1]*f.n[1]>-.9)continue;
+   const lo=Math.max(Math.min(e.p[i],e.q[i]),Math.min(f.p[i],f.q[i])),hi=Math.min(Math.max(e.p[i],e.q[i]),Math.max(f.p[i],f.q[i]));
+   if(hi-lo>EPS)out.push([lo,hi]);
+  }
+  return{horiz,c,i,out};
+ });
 }
 function drawBox(c,i,exporting){
- const o=state.objects[i],color=o.color,chosen=!exporting&&selected?.type==='object'?selected.index:-1;
- const active=chosen>=0&&M.unit(state.objects,chosen).includes(i),faces=facePoints(o);
- [.68,.82,1.12].forEach((m,n)=>polygon(c,faces[n],shade(color,m),shade(color,m),1));
+ const o=state.objects[i],color=o.color,z=o.z||0,t=z+o.h,chosen=!exporting&&selected?.type==='object'?selected.index:-1;
+ const active=chosen>=0&&M.unit(state.objects,chosen).includes(i),info=edgeInfo(M.footprint(o)),n=info.length;
+ for(const e of info){
+  if(!visible(e.n))continue;
+  const m=.68*e.n[0]*e.n[0]+.82*e.n[1]*e.n[1],f=shade(color,m);
+  polygon(c,[project(e.p[0],e.p[1],z),project(e.q[0],e.q[1],z),project(e.q[0],e.q[1],t),project(e.p[0],e.p[1],t)],f,f,1);
+ }
+ const topPts=info.map(e=>project(e.p[0],e.p[1],t)),topFill=shade(color,1.12);
+ polygon(c,topPts,topFill,topFill,1);
  const mates=o.group?state.objects.filter(p=>p!==o&&p.group===o.group&&near(p.h,o.h)&&p.color===o.color&&near(p.z||0,o.z||0)):[];
- c.strokeStyle=active?'#2465f4':'#505056';c.lineWidth=active?3:1.5;c.lineCap='round';
- for(const [p,q] of edges(o,mates)){const s=project(...p),e=project(...q);c.beginPath();c.moveTo(s.x,s.y);c.lineTo(e.x,e.y);c.stroke()}
- c.lineCap='butt';
- if(i===chosen&&o.group){c.save();c.setLineDash([6,4]);trace(c,faces[2]);c.lineWidth=2;c.strokeStyle='#2465f4';c.stroke();c.restore()}
+ const seam=seams(info,mates),line=(p,q,zp)=>{const s=project(p[0],p[1],zp),e=project(q[0],q[1],zp);c.moveTo(s.x,s.y);c.lineTo(e.x,e.y)};
+ const at=(k,v)=>seam[k].horiz?[v,seam[k].c]:[seam[k].c,v];
+ const onSeam=(k,pt)=>seam[k]&&seam[k].out.some(([s,e])=>{const v=pt[seam[k].i];return v>=s-EPS&&v<=e+EPS});
+ c.strokeStyle=active?'#2465f4':'#505056';c.lineWidth=active?3:1.5;c.lineCap='round';c.lineJoin='round';c.beginPath();
+ info.forEach((e,k)=>{
+  for(const level of visible(e.n)?[t,z]:[t]){
+   if(!seam[k]){line(e.p,e.q,level);continue}
+   for(const [lo,hi] of subtract(Math.min(e.p[seam[k].i],e.q[seam[k].i]),Math.max(e.p[seam[k].i],e.q[seam[k].i]),seam[k].out))line(at(k,lo),at(k,hi),level);
+  }
+ });
+ // upright lines: sharp corners and the outline of curved sides, but not along joints
+ const posts=[];
+ info.forEach((e,k)=>{
+  const prev=info[(k+n-1)%n];
+  if(visible(prev.n)||visible(e.n)){const sharp=visible(prev.n)!==visible(e.n)||prev.n[0]*e.n[0]+prev.n[1]*e.n[1]<.9;if(sharp&&!onSeam(k,e.p)&&!onSeam((k+n-1)%n,e.p))posts.push(e.p)}
+  if(visible(e.n)&&seam[k]&&seam[k].out.length){
+   const lo=Math.min(e.p[seam[k].i],e.q[seam[k].i]),hi=Math.max(e.p[seam[k].i],e.q[seam[k].i]);
+   for(const [p,q] of subtract(lo,hi,seam[k].out)){if(p>lo+EPS)posts.push(at(k,p));if(q<hi-EPS)posts.push(at(k,q))}
+  }
+ });
+ for(const p of posts)line(p,p,z),c.lineTo(project(p[0],p[1],t).x,project(p[0],p[1],t).y);
+ c.stroke();c.lineCap='butt';
+ if(i===chosen&&o.group){c.save();c.setLineDash([6,4]);trace(c,topPts);c.lineWidth=2;c.strokeStyle='#2465f4';c.stroke();c.restore()}
 }
 function drawLabel(c,members){
- const o=members.map(i=>state.objects[i]).sort((p,q)=>q.w*q.d-p.w*p.d)[0],at=project(o.x+o.w/2,o.y+o.d/2,M.top(o));
+ const o=members.map(i=>state.objects[i]).sort((p,q)=>q.w*q.d-p.w*p.d)[0],[cx,cy]=M.centroid(M.footprint(o)),at=project(cx,cy,M.top(o));
  c.font='bold 16px sans-serif';c.fillStyle='#222';c.textAlign='center';c.fillText(o.label,at.x,at.y+5);
 }
 function drawSolids(c,ids,exporting){
@@ -94,11 +129,12 @@ function render(){
  const item=selected?.type==='object'?state.objects[selected.index]:null;
  el('object-color').disabled=!item;el('object-color').value=item?item.color.toLowerCase():'#000000';
  for(const [id,k] of [['ew','w'],['ed','d'],['eh','h']]){el(id).disabled=!item;el(id).value=item?item[k]:''}
- el('resize').disabled=!item;el('unmerge').disabled=!item?.group;
+ el('resize').disabled=!item;el('rotate').disabled=!item||!M.turnable(M.shapeOf(item));el('unmerge').disabled=!item?.group;
  draw();
  const ul=el('items');ul.replaceChildren();const groups=[];
  state.objects.forEach((o,i)=>{
   let tag='';if(o.group){if(!groups.includes(o.group))groups.push(o.group);tag=`｜合併 ${groups.indexOf(o.group)+1}`}
+  if(o.shape&&o.shape!=='rect')tag=`｜${SHAPE_NAMES[o.shape]}${tag}`;
   listItem(`${i+1}. ${o.label}${o.name==='物件'?'':`［${o.name}］`}｜(${o.x}, ${o.y})${o.z?` 高度 ${o.z}`:''}｜${o.w} × ${o.d} × ${o.h}${tag}`,{type:'object',index:i},ul)
  });
  state.arrows.forEach((o,i)=>listItem(`出口 ${i+1}. ${o.label||'出口'} ${o.direction}｜(${o.x}, ${o.y})`,{type:'arrow',index:i},ul));
@@ -112,7 +148,7 @@ function renderPresets(){
   b.setAttribute('aria-pressed',String(!removing&&el('name').value===p.label&&kind===p.name));
   b.onclick=()=>{
    if(removing){state.presets=state.presets.filter(v=>v.label!==p.label);persist();renderPresets();say(`已移除快捷「${p.label}」，已放置的物件不受影響。`);return}
-   setKind(p.name);el('name').value=p.label;for(const k of ['w','d','h'])fields[k].value=p[k];el('new-color').value=p.color;renderPresets();say(`已套用「${p.label}」，點地板或物件頂面放置。`)
+   setKind(p.name);setShape(p.shape||'rect',p.rot||0);el('name').value=p.label;for(const k of ['w','d','h'])fields[k].value=p[k];el('new-color').value=p.color;renderPresets();say(`已套用「${p.label}」，點地板或物件頂面放置。`)
   };
   box.append(b);
  }
@@ -122,7 +158,14 @@ function renderPresets(){
 function select(ref){selected=ref;const o=current();el('label').value=o?.label||'';el('description').value=o?.description||'';render();if(o)say(`已選取「${o.label||'出口'}」。可在圖下方修改或刪除。`)}
 function setMode(next){mode=next;for(const id of ['place','select','erase','restore'])el(id).setAttribute('aria-pressed',String(next===id));for(const b of el('arrows').querySelectorAll('button'))b.setAttribute('aria-pressed',String(next==='arrow'&&b.dataset.direction===direction));draw()}
 for(const id of ['place','select','erase','restore'])el(id).onclick=()=>setMode(id);
-function setKind(name){kind=name;direction=null;for(const b of el('palette').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.kind===kind));setMode('place')}
+function setKind(name){kind=name;direction=null;shape='rect';newRot=0;el('shapes').style.display=name==='物件'?'':'none';showShape();for(const b of el('palette').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.kind===kind));setMode('place')}
+function showShape(){
+ for(const b of el('shapes').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.shape===shape));
+ el('newrotate').style.display=M.turnable(shape)?'':'none';el('rotlabel').textContent=M.turnable(shape)?TURN_NAMES[shape][newRot]:'';
+}
+function setShape(next,rot=0){shape=next;newRot=rot;showShape()}
+for(const name of Object.keys(SHAPE_NAMES)){const b=document.createElement('button');b.textContent=SHAPE_NAMES[name];b.dataset.shape=name;b.onclick=()=>{setShape(name);const [w,d]=SHAPE_SIZE[name];fields.w.value=w;fields.d.value=d;renderPresets();say(`形狀：${SHAPE_NAMES[name]}。`)};el('shapes').append(b)}
+el('newrotate').onclick=()=>{if(!M.turnable(shape))return;newRot=(newRot+1)%4;[fields.w.value,fields.d.value]=[fields.d.value,fields.w.value];showShape()};
 function choose(name){
  const spec=M.specs[name];setKind(name);el('name').value=name==='物件'?'':name;
  for(const k of ['w','d','h'])fields[k].value=spec[k];el('new-color').value=spec.color;renderPresets();
@@ -157,7 +200,7 @@ function readSize(source){
 }
 // Smallest rectangle around the faces of one merged object that sit at height z.
 function surface(index,z){
- const parts=M.unit(state.objects,index).map(i=>state.objects[i]).filter(o=>near(M.top(o),z));
+ const parts=M.unit(state.objects,index).map(i=>state.objects[i]).filter(o=>near(M.top(o),z)&&M.shapeOf(o)==='rect');
  const x=Math.min(...parts.map(o=>o.x)),y=Math.min(...parts.map(o=>o.y));
  return{x,y,w:Math.max(...parts.map(o=>o.x+o.w))-x,d:Math.max(...parts.map(o=>o.y+o.d))-y};
 }
@@ -175,7 +218,7 @@ function add(at,base=null){
  }
  x=tidy(round1(clamp(x,area.x,area.x+area.w-w)));y=tidy(round1(clamp(y,area.y,area.y+area.d-d)));
  x=clamp(x,area.x,tidy(area.x+area.w-w));y=clamp(y,area.y,tidy(area.y+area.d-d));
- const o={name:kind,label,description:'',color:el('new-color').value,x,y,z,w,d,h};
+ const sh=kind==='物件'?shape:'rect',o={name:kind,label,description:'',color:el('new-color').value,shape:sh,rot:M.turnable(sh)?newRot:0,x,y,z,w,d,h};
  const list=[...state.objects,o],n=list.length-1;
  const blocked=M.problem(list,state.room);
  let placed=null;
@@ -227,6 +270,18 @@ el('resize').onclick=()=>{
  state.objects=M.merge(list,[i]);state.presets=M.remember(state.presets,state.objects[i]);
  render();persist();say('已更新尺寸。')
 };
+el('rotate').onclick=()=>{
+ if(selected?.type!=='object')return;
+ const i=selected.index,old=state.objects[i];if(!M.turnable(M.shapeOf(old)))return;
+ const [rw,rd]=state.room,turned=M.rotate(old);
+ let list=state.objects.map(o=>({...o}));
+ list[i]={...turned,x:Math.min(old.x,tidy(rw-turned.w)),y:Math.min(old.y,tidy(rd-turned.d))};
+ list=M.split(list);
+ const reason=M.problem(list,state.room);
+ if(reason)return say(`無法旋轉：${reason}。`);
+ state.objects=M.merge(list,[i]);state.presets=M.remember(state.presets,state.objects[i]);
+ render();persist();say(`已旋轉：${TURN_NAMES[M.shapeOf(old)][turned.rot]}。`)
+};
 el('unmerge').onclick=()=>{
  if(selected?.type!=='object'||!current().group)return;
  const id=current().group,list=state.objects.map(o=>{const p={...o};if(p.group===id)delete p.group;return p});
@@ -244,8 +299,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Delete'&&!['INPUT','TEXTAREA
 /* ---------- pointer ---------- */
 function hitFace(p){
  for(const i of M.order(state.objects).reverse()){
-  const faces=facePoints(state.objects[i]);
-  for(const n of [2,0,1]){trace(ctx,faces[n]);if(ctx.isPointInPath(p.x,p.y))return{i,face:n}}
+  const f=faces(state.objects[i]);
+  trace(ctx,f.top);if(ctx.isPointInPath(p.x,p.y))return{i,face:2};
+  for(const side of f.sides){trace(ctx,side);if(ctx.isPointInPath(p.x,p.y))return{i,face:0}}
  }
  return null;
 }
@@ -262,11 +318,11 @@ function moveDrag(p){
  let z=o.z||0,q=unproject(p,z+o.h),area=null;
  if(drag.lift){ // an object that was stacked may move to another top or back to the floor
   z=0;
-  const tops=[...new Set(start.filter((v,j)=>!set.includes(j)&&v.name==='物件').map(M.top))].sort((m,n)=>n-m);
+  const tops=[...new Set(start.filter((v,j)=>!set.includes(j)&&v.name==='物件'&&M.shapeOf(v)==='rect').map(M.top))].sort((m,n)=>n-m);
   for(const t of tops){
    const r=unproject(p,t+o.h),cx=r.x+drag.ox+o.w/2,cy=r.y+drag.oy+o.d/2;
-   const under=start.findIndex((v,j)=>!set.includes(j)&&v.name==='物件'&&near(M.top(v),t)&&cx>=v.x&&cx<=v.x+v.w&&cy>=v.y&&cy<=v.y+v.d);
-   if(under>=0){z=t;const parts=M.unit(start,under).map(j=>start[j]).filter(v=>near(M.top(v),t));area={x0:Math.min(...parts.map(v=>v.x)),y0:Math.min(...parts.map(v=>v.y)),x1:Math.max(...parts.map(v=>v.x+v.w)),y1:Math.max(...parts.map(v=>v.y+v.d))};break}
+   const under=start.findIndex((v,j)=>!set.includes(j)&&v.name==='物件'&&M.shapeOf(v)==='rect'&&near(M.top(v),t)&&cx>=v.x&&cx<=v.x+v.w&&cy>=v.y&&cy<=v.y+v.d);
+   if(under>=0){z=t;const parts=M.unit(start,under).map(j=>start[j]).filter(v=>near(M.top(v),t)&&M.shapeOf(v)==='rect');area={x0:Math.min(...parts.map(v=>v.x)),y0:Math.min(...parts.map(v=>v.y)),x1:Math.max(...parts.map(v=>v.x+v.w)),y1:Math.max(...parts.map(v=>v.y+v.d))};break}
   }
   q=unproject(p,z+o.h);
  }
@@ -310,7 +366,7 @@ canvas.addEventListener('pointerdown',e=>{
  if(hit){
   const o=state.objects[hit.i];
   if(kind==='門'&&o.name==='牆面')return add(unproject(p,M.top(o)),hit.i);
-  if(kind==='物件'&&o.name==='物件'&&hit.face===2)return add(unproject(p,M.top(o)),hit.i);
+  if(kind==='物件'&&o.name==='物件'&&hit.face===2){if(M.shapeOf(o)!=='rect'){select({type:'object',index:hit.i});return say('只有矩形物件的頂面可以往上疊。')}return add(unproject(p,M.top(o)),hit.i)}
   return select({type:'object',index:hit.i});
  }
  if(M.floor(state,x,y))add(unproject(p));else say('此處沒有可放置物件的地板。')
