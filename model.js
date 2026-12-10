@@ -18,7 +18,56 @@
   const span = (a,al,b,bl) => Math.min(a+al,b+bl)-Math.max(a,b);
   const area = (a,b) => Math.max(0,span(a.x,a.w,b.x,b.w))*Math.max(0,span(a.y,a.d,b.y,b.d));
   const overlap = (a,b) => span(a.x,a.w,b.x,b.w)>EPS && span(a.y,a.d,b.y,b.d)>EPS;
-  const overlap3 = (a,b) => overlap(a,b) && span(a.z||0,a.h,b.z||0,b.h)>EPS;
+  const overlap3 = (a,b) => overlap(a,b) && span(a.z||0,a.h,b.z||0,b.h)>EPS && shapesOverlap(a,b);
+
+  // ---- shapes: every object keeps a bounding box (x,y,w,d); shape and rot describe what is inside it ----
+  const SHAPES = ['rect','circle','semi','rtri','itri'];
+  const shapeOf = o => o.shape||'rect';
+  const turnable = s => s==='semi'||s==='rtri'||s==='itri';
+  const area2 = P => P.reduce((sum,p,i)=>{const q=P[(i+1)%P.length];return sum+p[0]*q[1]-q[0]*p[1]},0);
+  // Footprint polygon in grid coordinates, always counter-clockwise (positive area).
+  function footprint(o){
+    const {x,y,w,d}=o, s=shapeOf(o), r=(o.rot||0)%4;
+    let P;
+    if(s==='circle'){P=[];for(let k=0;k<32;k++){const t=2*Math.PI*k/32;P.push([x+w/2+w/2*Math.cos(t),y+d/2+d/2*Math.sin(t)])}}
+    else if(s==='semi'){ // arc toward: 0 = -y, 1 = +x, 2 = +y, 3 = -x
+      const F=[[x+w/2,y+d],[x,y+d/2],[x+w/2,y],[x+w,y+d/2]][r], U=[[0,-1],[1,0],[0,1],[-1,0]][r];
+      const horizontal=r%2===0, a=horizontal?w/2:d/2, b=horizontal?d:w, V=horizontal?[1,0]:[0,1];
+      P=[];for(let k=0;k<=24;k++){const t=Math.PI*k/24,c=a*Math.cos(t),e=b*Math.sin(t);P.push([F[0]+c*V[0]+e*U[0],F[1]+c*V[1]+e*U[1]])}
+    }
+    else if(s==='rtri') P=[[[x,y],[x+w,y],[x,y+d]],[[x+w,y],[x+w,y+d],[x,y]],[[x+w,y+d],[x,y+d],[x+w,y]],[[x,y+d],[x,y],[x+w,y+d]]][r];
+    else if(s==='itri') P=[[[x,y+d],[x+w,y+d],[x+w/2,y]],[[x,y],[x,y+d],[x+w,y+d/2]],[[x,y],[x+w,y],[x+w/2,y+d]],[[x+w,y],[x+w,y+d],[x,y+d/2]]][r];
+    else P=[[x,y],[x+w,y],[x+w,y+d],[x,y+d]];
+    return area2(P)<0?P.slice().reverse():P;
+  }
+  // The straight (diameter) side of a semicircle: outward normal, position, and extent along the side.
+  function flat(o){
+    const {x,y,w,d}=o;
+    return [{n:[0,1],c:y+d,lo:x,hi:x+w},{n:[-1,0],c:x,lo:y,hi:y+d},{n:[0,-1],c:y,lo:x,hi:x+w},{n:[1,0],c:x+w,lo:y,hi:y+d}][(o.rot||0)%4];
+  }
+  function centroid(P){
+    let a=0,cx=0,cy=0;
+    P.forEach((p,i)=>{const q=P[(i+1)%P.length],c=p[0]*q[1]-q[0]*p[1];a+=c;cx+=(p[0]+q[0])*c;cy+=(p[1]+q[1])*c});
+    return a?[cx/(3*a),cy/(3*a)]:P[0];
+  }
+  const rotate = o => turnable(shapeOf(o))?{...o,rot:((o.rot||0)+1)%4,w:o.d,d:o.w}:o;
+  // Convex polygons overlap when no separating axis exists (touching edges do not count).
+  function polyOverlap(A,B){
+    for(const P of [A,B]) for(let i=0;i<P.length;i++){
+      const p=P[i], q=P[(i+1)%P.length], nx=q[1]-p[1], ny=p[0]-q[0], len=Math.hypot(nx,ny);
+      if(len<1e-12) continue;
+      const range=S=>{let lo=Infinity,hi=-Infinity;for(const v of S){const t=(v[0]*nx+v[1]*ny)/len;lo=Math.min(lo,t);hi=Math.max(hi,t)}return[lo,hi]};
+      const [a0,a1]=range(A), [b0,b1]=range(B);
+      if(Math.min(a1,b1)-Math.max(a0,b0)<=EPS) return false;
+    }
+    return true;
+  }
+  // Semicircles are checked exactly against rectangles and other semicircles; everything else by its bounding box.
+  function shapesOverlap(a,b){
+    if(!overlap(a,b)) return false;
+    const sa=shapeOf(a), sb=shapeOf(b), exact=s=>s==='rect'||s==='semi';
+    return (sa==='semi'||sb==='semi')&&exact(sa)&&exact(sb)?polyOverlap(footprint(a),footprint(b)):true;
+  }
   const key = (list,i) => list[i].group ? `g${list[i].group}` : `i${i}`;
   const unit = (list,i) => list[i].group ? list.map((_,j)=>j).filter(j=>list[j].group===list[i].group) : [i];
 
@@ -32,7 +81,7 @@
   function supportUnit(list,i){
     const z=list[i].z||0;
     if(z<EPS) return 'floor';
-    return coverUnit(list,i,p=>p.name==='物件'&&near(top(p),z));
+    return coverUnit(list,i,p=>p.name==='物件'&&shapeOf(p)==='rect'&&near(top(p),z));
   }
   const doorUnit = (list,i) => coverUnit(list,i,p=>p.name==='牆面');
 
@@ -74,7 +123,19 @@
     const x=near(a.x+a.w,b.x)||near(b.x+b.w,a.x), y=near(a.y+a.d,b.y)||near(b.y+b.d,a.y);
     return (x&&span(a.y,a.d,b.y,b.d)>EPS)||(y&&span(a.x,a.w,b.x,b.w)>EPS);
   }
-  const sameKind = (a,b) => a.name===b.name && a.name!=='門' && a.label===b.label && near(a.z||0,b.z||0);
+  // Only rectangles and semicircles join; the straight side of a semicircle must lie on the joint.
+  const joinable = new Set(['rect','semi']);
+  const mergeable = (a,b) => a.name===b.name && a.name!=='門' && a.label===b.label && near(a.z||0,b.z||0) && joinable.has(shapeOf(a)) && joinable.has(shapeOf(b));
+  function contact(a,b){
+    const sa=shapeOf(a), sb=shapeOf(b);
+    if(sa==='rect'&&sb==='rect') return touching(a,b);
+    if(sa==='semi'&&sb==='semi'){const f=flat(a),g=flat(b);return f.n[0]===-g.n[0]&&f.n[1]===-g.n[1]&&near(f.c,g.c)&&near(f.lo,g.lo)&&near(f.hi,g.hi)}
+    const s=sa==='semi'?a:b, r=sa==='semi'?b:a, f=flat(s);
+    const side=f.n[1]===1?r.y:f.n[1]===-1?r.y+r.d:f.n[0]===1?r.x:r.x+r.w;
+    const from=f.n[1]!==0?r.x:r.y, len=f.n[1]!==0?r.w:r.d;
+    return near(side,f.c)&&f.lo>=from-EPS&&f.hi<=from+len+EPS;
+  }
+  const joined = (a,b) => mergeable(a,b)&&contact(a,b);
   const nextGroup = list => list.reduce((m,o)=>Math.max(m,o.group||0),0)+1;
 
   // Merge the given objects with every same-named neighbour they touch.
@@ -84,7 +145,7 @@
       const i=queue.shift();
       for(let j=0;j<list.length;j++){
         const a=list[i], b=list[j];
-        if(i===j||(a.group&&a.group===b.group)||!sameKind(a,b)||!touching(a,b)||supportUnit(list,i)!==supportUnit(list,j)) continue;
+        if(i===j||(a.group&&a.group===b.group)||!joined(a,b)||supportUnit(list,i)!==supportUnit(list,j)) continue;
         const id=a.group||b.group||nextGroup(list), members=[...unit(list,i),...unit(list,j)];
         members.forEach(k=>{list[k].group=id});
         queue.push(...members);
@@ -102,7 +163,7 @@
       if(!old||seen.has(i)) continue;
       const part=[i]; seen.add(i);
       for(let n=0;n<part.length;n++) input.forEach((o,j)=>{
-        if(!seen.has(j)&&o.group===old&&sameKind(input[part[n]],o)&&touching(input[part[n]],o)){seen.add(j);part.push(j)}
+        if(!seen.has(j)&&o.group===old&&joined(input[part[n]],o)){seen.add(j);part.push(j)}
       });
       if(part.length<2) delete list[i].group;
       else {part.forEach(k=>{list[k].group=id});id++}
@@ -115,7 +176,7 @@
     const out=[];
     for(const i of moving) list.forEach((p,j)=>{
       const m=list[i];
-      if(moving.includes(j)||!sameKind(m,p)) return;
+      if(moving.includes(j)||!mergeable(m,p)) return;
       for(const [axis,len,other,olen] of [['x','w','y','d'],['y','d','x','w']]){
         if(span(m[other],m[olen],p[other],p[olen])<=EPS) continue;
         for(const gap of [p[axis]-(m[axis]+m[len]),p[axis]+p[len]-m[axis]]){
@@ -123,6 +184,7 @@
           const align=[p[other]-m[other],p[other]+p[olen]-(m[other]+m[olen])].filter(v=>Math.abs(v)<=.3+EPS).sort((a,b)=>Math.abs(a)-Math.abs(b));
           for(const side of [...align.slice(0,1),0]){
             const v={x:0,y:0};v[axis]=tidy(gap);v[other]=tidy(side);
+            if(!joined({...m,x:tidy(m.x+v.x),y:tidy(m.y+v.y)},p)) continue;
             out.push({dx:v.x,dy:v.y,cost:Math.abs(gap)-(side?.001:0)});
           }
         }
@@ -171,12 +233,12 @@
 
   // Name shortcuts: one entry per name, holding its latest settings.
   function remember(presets,o){
-    const entry={label:o.label,name:o.name,w:o.w,d:o.d,h:o.h,color:o.color};
+    const entry={label:o.label,name:o.name,w:o.w,d:o.d,h:o.h,color:o.color,shape:shapeOf(o),rot:o.rot||0};
     const i=presets.findIndex(p=>p.label===o.label);
     if(i<0) return [...presets,entry].slice(-100);
     return presets.map((p,j)=>j===i?entry:p);
   }
-  const validPreset = p => p&&typeof p.label==='string'&&p.label.trim()&&p.label.length<=30&&specs[p.name]&&['w','d','h'].every(k=>number(p[k])&&p[k]>0&&p[k]<=24)&&color(p.color);
+  const validPreset = p => p&&typeof p.label==='string'&&p.label.trim()&&p.label.length<=30&&specs[p.name]&&['w','d','h'].every(k=>number(p[k])&&p[k]>0&&p[k]<=24)&&color(p.color)&&(p.shape===undefined||SHAPES.includes(p.shape))&&(p.rot===undefined||(Number.isInteger(p.rot)&&p.rot>=0&&p.rot<4));
 
   function validArrow(s,a){
     if(!a||!Number.isInteger(a.x)||!Number.isInteger(a.y)||!dirs[a.direction])return false;
@@ -201,6 +263,11 @@
       if(typeof o.label!=='string'||!o.label.trim()||o.label.length>30||typeof o.description!=='string')throw Error('物件名稱或說明不正確');
       if(!('color' in o))o.color=specs[o.name].color;
       if(!color(o.color))throw Error('物件顏色不正確');
+      if(o.shape===undefined)o.shape='rect';
+      if(!SHAPES.includes(o.shape)||(o.name!=='物件'&&o.shape!=='rect'))throw Error('物件形狀不正確');
+      if(o.rot===undefined)o.rot=0;
+      if(!Number.isInteger(o.rot)||o.rot<0||o.rot>3)throw Error('物件方向不正確');
+      if(!turnable(o.shape))o.rot=0;
       if(!Number.isInteger(o.group)||o.group<1)delete o.group;
       s.objects.push(o);
     }
@@ -217,7 +284,7 @@
     else s.objects.forEach(o=>{s.presets=remember(s.presets,o)});
     return s;
   }
-  const api={specs,dirs,floor,top,overlap,unit,supportUnit,doorUnit,problem,moveSet,touching,merge,split,snapOffsets,order,remember,validArrow,normalize};
+  const api={specs,dirs,floor,top,overlap,SHAPES,shapeOf,turnable,footprint,flat,centroid,rotate,shapesOverlap,mergeable,joined,unit,supportUnit,doorUnit,problem,moveSet,touching,merge,split,snapOffsets,order,remember,validArrow,normalize};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   global.Room45Model=api;
 })(typeof window!=='undefined'?window:globalThis);

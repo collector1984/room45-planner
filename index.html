@@ -7,6 +7,7 @@
 <section class="panel row"><label>房寬 <input id="rw" type="number" min="2" max="24" step="1" value="12"></label><label>房深 <input id="rd" type="number" min="2" max="24" step="1" value="9"></label></section>
 <section class="panel"><strong>新增物件</strong>
 <div id="palette" class="row" aria-label="物件類型"></div>
+<div id="shapes" class="row" aria-label="形狀"></div><div class="row"><button id="newrotate">旋轉 90°</button><span id="rotlabel"></span></div>
 <div class="row"><label>名稱 <input id="name" type="text" maxlength="30" placeholder="例如：沙發"></label><label>顏色 <input id="new-color" type="color" value="#b58ab6"></label></div>
 <div class="row"><label>寬 <input id="w" type="number" min="0.1" max="24" step="0.1" value="2"></label><label>深 <input id="d" type="number" min="0.1" max="24" step="0.1" value="1"></label><label>高 <input id="h" type="number" min="0.1" max="24" step="0.1" value="1"></label></div>
 <div class="row"><span>快捷名稱：</span><span id="presets" class="row"></span><button id="manage">移除快捷</button></div>
@@ -18,7 +19,7 @@
 <section class="panel"><strong>選取的物件</strong>
 <div class="row"><label>寬 <input id="ew" type="number" min="0.1" max="24" step="0.1" disabled></label><label>深 <input id="ed" type="number" min="0.1" max="24" step="0.1" disabled></label><label>高 <input id="eh" type="number" min="0.1" max="24" step="0.1" disabled></label><button id="resize" disabled>更新尺寸</button></div>
 <div class="row"><label>顯示名稱 <input id="label" type="text" maxlength="30"></label><label>物件說明 <textarea id="description" maxlength="300" placeholder="例如：胡桃木矮櫃，雙開門，表面有黃銅把手"></textarea></label><button id="rename">更新名稱與說明</button></div>
-<div class="row"><label>變更顏色 <input id="object-color" type="color" disabled></label><button id="unmerge" disabled>解除合併</button><button id="delete">刪除選取項目</button></div></section>
+<div class="row"><label>變更顏色 <input id="object-color" type="color" disabled></label><button id="rotate" disabled>旋轉 90°</button><button id="unmerge" disabled>解除合併</button><button id="delete">刪除選取項目</button></div></section>
 <section class="panel row"><button id="add">放在中央</button><button id="save">下載配置 JSON</button><label class="file">讀取配置 JSON<input id="load" type="file" accept=".json,application/json"></label><button id="png">匯出 A1111 PNG</button></section>
 <section class="panel"><strong>已放置物件與出口</strong><ul id="items"></ul></section>
-<script src="model.js?v=0.9"></script><script src="app.js?v=0.9"></script></main></body></html>
+<script src="model.js?v=0.10"></script><script src="app.js?v=0.10"></script></main></body></html>
