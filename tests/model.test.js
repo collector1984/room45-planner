@@ -24,7 +24,7 @@ list=M.split(list.map((o,i)=>i===1?{...o,x:7,y:4}:o));assert(!list[0].group&&!li
 // stacking
 const desk=box('桌',1,1,{w:3,d:2}),lamp=box('燈',2,1,{z:1,w:1,d:1}),hat=box('帽',2,1,{z:2,w:1,d:1,h:.3});
 ok([desk,lamp,hat]);
-bad([desk,{...lamp,x:3.5}]);bad([lamp]);bad([wall,box('a',2,5,{z:2.5,w:1,d:.3})]);
+ok([desk,{...lamp,x:3.5}]);bad([desk,{...lamp,x:4.2}]);bad([lamp]);bad([wall,box('a',2,5,{z:2.5,w:1,d:.3})]);
 assert.deepEqual([...M.moveSet([desk,lamp,hat],[0])].sort(),[0,1,2]);
 assert.deepEqual([...M.moveSet([desk,lamp,hat],[1])].sort(),[1,2]);
 assert.deepEqual(M.order([hat,lamp,desk]),[2,1,0],'bottom is painted first');
@@ -51,6 +51,43 @@ assert.deepEqual(M.normalize(JSON.parse(JSON.stringify(saved))).objects,saved.ob
 assert.throws(()=>M.normalize({room,objects:[box('a',1,1),box('b',1,1)]}),/重疊/);
 assert.throws(()=>M.normalize({room,objects:[],arrows:[{x:4,y:0,direction:'↑'}]}),/箭頭/);
 
+// ---- table legs: small supports, big top, and any shape can carry ----
+const leg=(x,y,extra={})=>box('腳',x,y,{w:.2,d:.2,h:.8,color:'#888888',...extra});
+const legs=[leg(1,1),leg(4.8,1),leg(1,3.8),leg(4.8,3.8)],plane=box('面',.5,.5,{z:.8,w:5,d:4,h:.1});
+ok([...legs,plane]);
+bad([...legs.slice(0,1),box('面',3,3,{z:.8,w:2,d:2,h:.1})]);          // touches no leg
+ok([...legs.slice(0,1),box('面',.9,.9,{z:.8,w:2,d:2,h:.1})]);          // one leg is enough, with overhang
+bad([...legs,{...plane,z:.7}]);                                      // sunk into the legs
+assert.deepEqual(M.supports([...legs,plane],4),[0,1,2,3]);
+// moving the top carries what stands on it, not the legs under it
+const mug=box('杯',2,2,{z:.9,w:.5,d:.5,h:.3,shape:'circle'});
+assert.deepEqual([...M.moveSet([...legs,plane,mug],[4])].sort(),[4,5]);
+// one leg alone can go while the others still hold the top; the last leg cannot leave it without a carrier
+assert.deepEqual([...M.dependents([...legs,plane],[0])],[]);
+assert.deepEqual([...M.dependents([legs[0],plane],[0])],[1]);
+assert.deepEqual([...M.dependents([...legs,plane,mug],[0,1,2,3])].sort(),[4,5]);
+// an assembly moves as one: the legs and the top together
+const tied=[...legs,plane].map(o=>({...o,link:1}));
+assert.deepEqual([...M.moveSet(tied,[0])].sort(),[0,1,2,3,4]);
+assert.equal(M.tidyLinks([{...legs[0],link:2},legs[1]])[0].link,undefined,'a lone link is dropped');
+// any shape carries: a circle, a half circle and a triangle
+for(const shape of ['circle','semi','rtri','itri']){
+  const base=box('底',2,2,{shape,w:2,d:2,h:1});
+  ok([base,box('上',2.5,2.5,{z:1,w:.5,d:.5})]);
+}
+assert(M.contains(box('c',0,0,{shape:'circle',w:2,d:2}),1,1));assert(!M.contains(box('c',0,0,{shape:'circle',w:2,d:2}),.05,.05));
+// the corner of a circle's box is not the circle
+bad([box('底',2,2,{shape:'circle',w:2,d:2,h:1}),box('上',1.6,1.6,{z:1,w:.5,d:.5})]);
+ok([box('底',2,2,{shape:'circle',w:2,d:2,h:1}),box('上',2.3,2.3,{z:1,w:.9,d:.9})]);
+assert.equal(M.normalize({room,objects:[{...legs[0],link:7},{...plane,link:7}]}).objects[0].link,7);
+assert.equal(M.normalize({room,objects:[{...legs[0],link:7}]}).objects[0].link,undefined);
+
+// ---- joined objects share one colour ----
+list=M.merge([box('甲',1,1,{color:'#112233'}),box('甲',3,1,{color:'#aabbcc'})],[0]);
+assert.deepEqual(list.map(o=>o.color),['#aabbcc','#aabbcc'],'the neighbour colour wins');
+const mixed=M.normalize({room,objects:list.map((o,i)=>i?{...o,color:'#445566'}:o)});
+assert.deepEqual(mixed.objects.map(o=>o.color),['#aabbcc','#aabbcc'],'loading unifies a group');
+
 // ---- shapes ----
 const semi=(label,x,y,rot,extra={})=>box(label,x,y,{shape:'semi',rot,w:rot%2?1:2,d:rot%2?2:1,...extra});
 // two semicircles, flat sides together, make a circle; a gap or a wrong side does not join
@@ -73,8 +110,8 @@ assert(M.merge([semi('桌',2,2,1),box('桌',1,2,{w:1,d:2})],[0])[0].group,'sidew
 const disc=box('圓',2,2,{shape:'circle',w:2,d:2}),tri=box('三角',4,2,{shape:'rtri',w:2,d:2});
 assert(!M.merge([disc,box('圓',4,2,{shape:'circle',w:2,d:2})],[0])[0].group);
 bad([disc,box('x',3,3)]);ok([disc,tri]);
-// nothing stands on top of a non-rectangle, but a circle can stand on a table
-bad([disc,box('x',2.5,2.5,{z:1,w:1,d:1})]);
+// anything can stand on a circle too
+ok([disc,box('x',2.5,2.5,{z:1,w:1,d:1})]);
 ok([box('桌',1,1,{w:3,d:3}),box('杯',2,2,{z:1,w:1,d:1,shape:'circle'})]);
 // rotating swaps the box and turns the shape; circles and rectangles stay put
 const turned=M.rotate(semi('a',2,2,0));

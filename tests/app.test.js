@@ -31,13 +31,16 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  o=await objects();assert.equal(o.length,4);assert.equal(o[3].z,1);
  await page.click('#select');await drag([8.7,2.8,1],[9.7,3.8,1]);
  o=await objects();assert.deepEqual([o[2].x,o[2].y,o[3].x,o[3].y,o[3].z],[7,2,8,2.5,1]);
+ // changing the colour of one part recolours the whole joined object
+ await page.locator('#items button').nth(0).click();await page.$eval('#object-color',e=>{e.value='#00aa44';e.dispatchEvent(new Event('change'))});
+ o=await objects();assert.deepEqual([o[0].color,o[1].color],['#00aa44','#00aa44']);assert.notEqual(o[2].color,'#00aa44');
  // base with something on it cannot be deleted
- await tap(9.7,3.8,1);await page.click('#delete');assert.match(await status(),/上面還有物件/);assert.equal((await objects()).length,4);
+ await tap(9.7,3.8,1);await page.click('#delete');assert.match(await status(),/失去支撐/);assert.equal((await objects()).length,4);
  // changing base height moves the rider
  await page.fill('#eh','1.5');await page.click('#resize');
  o=await objects();assert.equal(o[2].h,1.5);assert.equal(o[3].z,1.5);
  // shrinking the base too far is refused
- await page.fill('#ew','0.5');await page.click('#resize');assert.match(await status(),/無法修改尺寸/);assert.equal((await objects())[2].w,3);
+ await page.fill('#ew','0.5');await page.click('#resize');assert.match(await status(),/無法修改/);assert.equal((await objects())[2].w,3);
  // a stacked object can be dragged down to the floor
  await drag([8.5,3,2.5],[3,3,1]);
  o=await objects();assert.equal(o[3].z,0,'lamp back on floor');
@@ -83,12 +86,12 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  assert.equal(o[1].rot,3);assert.equal(o[1].w,1);assert(!o[0].group&&!o[1].group,'detached after turning');
  for(let n=0;n<3;n++)await page.click('#rotate');
  o=(await objects()).filter(v=>v.label==='圓桌');assert.equal(o[1].rot,2);assert(o[0].group&&o[0].group===o[1].group,'joined again');
- // a circle may stand on a table, but nothing stands on the circle
+ // a circle may stand on a table, and a box on the circle
  await shapeBtn('circle');await create('杯2',1,1,.5);await tap(8.5,3,1.5);
  o=await objects();assert.equal(o.at(-1).shape,'circle');assert.equal(o.at(-1).z,1.5);
  assert.equal(await page.isDisabled('#rotate'),true,'circles have no direction');
  await shapeBtn('rect');await create('箱2',1,1,1);const count=o.length;await tap(8.5,3,2);
- assert.match(await status(),/只有矩形/);assert.equal((await objects()).length,count);
+ o=await objects();assert.equal(o.length,count+1);assert.equal(o.at(-1).z,2,'a box stands on the circle');
  // a shortcut remembers the shape and direction
  await page.click('#manage');await page.click('#manage');
  await page.click('#presets button:text-is("圓桌")');
@@ -106,6 +109,36 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  await page.evaluate(v=>{localStorage.clear();localStorage.setItem('room45-v3',v)},v3);await page.reload();
  assert.deepEqual(await page.locator('#presets button').allTextContents(),['櫃']);
  assert.equal(await page.evaluate(()=>localStorage.getItem('room45-v3')),v3);
+ // ---- a table: thin legs, a big top, assembled and moved as one ----
+ const t=await browser.newPage({viewport:{width:1280,height:900}});t.on('pageerror',e=>errors.push(e.message));
+ await t.goto(url);
+ await t.evaluate(()=>{const b=(label,x,y,w,d,h,z,extra={})=>({name:'物件',label,description:'',color:'#aa784f',shape:'rect',rot:0,x,y,z,w,d,h,...extra});
+  state=Room45Model.normalize({room:[12,9],holes:[],arrows:[],objects:[b('腳',2,2,.2,.2,.8,0),b('腳',5.8,2,.2,.2,.8,0),b('腳',2,4.8,.2,.2,.8,0),b('腳',5.8,4.8,.2,.2,.8,0),b('桌面',1.5,1.5,5,4,.1,.8),b('杯',3,3,.5,.5,.3,.9,{shape:'circle'})]});render()});
+ const tobj=()=>t.evaluate(()=>state.objects),tstatus=()=>t.textContent('#status');
+ const tat=async(x,y,z=0)=>{await t.locator('#canvas').scrollIntoViewIfNeeded();return t.evaluate(([x,y,z])=>{const p=project(x,y,z),r=canvas.getBoundingClientRect();return{x:r.left+p.x*r.width/canvas.width,y:r.top+p.y*r.height/canvas.height}},[x,y,z])};
+ const tdrag=async(from,to)=>{const p=await tat(...from);await t.mouse.move(p.x,p.y);await t.mouse.down();const q=await tat(...to);await t.mouse.move(q.x,q.y,{steps:12});await t.mouse.up()};
+ const item=n=>t.locator('#items button').nth(n);
+ await t.click('#select');
+ // moving the top alone leaves the legs and takes the cup along
+ await tdrag([3.5,2.2,.9],[5.5,2.2,.9]);
+ let q=await tobj();assert.equal(q[0].x,2);assert.equal(q[3].x,5.8);assert.equal(q[4].x,3.5);assert.equal(q[5].x,5,'cup travels with the top');
+ await tdrag([5.5,2.2,.9],[3.5,2.2,.9]);q=await tobj();assert.equal(q[4].x,1.5);
+ // assemble legs and top
+ await item(0).click();await t.click('#pick');for(const n of [1,2,3,4])await item(n).click();
+ assert.match(await tstatus(),/已加選 5 件/);await t.click('#assemble');
+ q=await tobj();assert(q.slice(0,5).every(o=>o.link===1)&&!q[5].link,'five tied together, the cup rests on them');
+ // one drag moves the whole table with the cup
+ await item(4).click();await tdrag([3.5,2.2,.9],[3.5,4.2,.9]);
+ q=await tobj();assert.deepEqual(q.map(o=>o.y),[4,4,6.8,6.8,3.5,5],'table and cup moved together');
+ // the top cannot be lifted off its legs by typing a height
+ await item(4).click();await t.fill('#ez','1.2');await t.click('#resize');assert.match(await tstatus(),/沒有支撐/);assert.equal((await tobj())[4].z,.8);
+ // legs can be removed one by one until the last one is holding the top
+ for(let n=0;n<3;n++){await item(0).click();await t.click('#delete');}
+ q=await tobj();assert.equal(q.length,3);assert.equal(q.filter(o=>o.label==='腳').length,1);
+ await item(0).click();await t.click('#delete');assert.match(await tstatus(),/失去支撐/);assert.equal((await tobj()).length,3);
+ // taking the assembly apart
+ await item(1).click();await t.click('#disassemble');assert((await tobj()).every(o=>!o.link));
+ await t.close();
  assert.deepEqual(errors,[]);
  await browser.close();
  console.log('Room45 web interactions: passed');

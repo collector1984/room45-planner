@@ -78,10 +78,15 @@
     for(const [k,v] of sums) if(v>=o.w*o.d-EPS) return k;
     return null;
   }
-  function supportUnit(list,i){
+  // Something rests on another when its underside is at that object's top and their footprints really overlap.
+  function contactOverlap(a,b){
+    if(!overlap(a,b)) return false;
+    return shapeOf(a)==='rect'&&shapeOf(b)==='rect'?true:polyOverlap(footprint(a),footprint(b));
+  }
+  function supports(list,i){
     const z=list[i].z||0;
-    if(z<EPS) return 'floor';
-    return coverUnit(list,i,p=>p.name==='物件'&&shapeOf(p)==='rect'&&near(top(p),z));
+    if(z<EPS) return [];
+    return list.map((_,j)=>j).filter(j=>j!==i&&list[j].name==='物件'&&near(top(list[j]),z)&&contactOverlap(list[i],list[j]));
   }
   const doorUnit = (list,i) => coverUnit(list,i,p=>p.name==='牆面');
 
@@ -91,7 +96,8 @@
       const o=list[i];
       if(o.x<-EPS||o.y<-EPS||(room&&(o.x+o.w>room[0]+EPS||o.y+o.d>room[1]+EPS))) return '超出房間範圍';
       if((o.z||0)>EPS&&o.name!=='物件') return '牆面和門只能放在地板上';
-      if(supportUnit(list,i)===null) return '上層物件須完整放在下層頂面內';
+      if((o.z||0)>EPS&&supports(list,i).length===0) return '上層物件下方沒有支撐';
+      if((o.z||0)<-EPS) return '物件高度不能小於 0';
       if(o.name==='門'&&doorUnit(list,i)===null) return '門須完整放在牆面內';
       for(let j=i+1;j<list.length;j++){
         const p=list[j];
@@ -103,20 +109,47 @@
     return '';
   }
 
-  // Everything that has to move together with the given objects.
+  // Objects that would be left without any support if the given ones went away (doors follow their wall).
+  function dependents(list,removed){
+    const gone=new Set(removed), out=new Set();
+    for(let size=-1;size!==out.size;){
+      size=out.size;
+      list.forEach((o,i)=>{
+        if(gone.has(i)||out.has(i)) return;
+        if(o.name==='門'){const u=doorUnit(list,i);if(u!==null&&[...gone,...out].some(j=>key(list,j)===u))out.add(i);return}
+        const sup=supports(list,i);
+        if(sup.length&&sup.every(j=>gone.has(j)||out.has(j)))out.add(i);
+      });
+    }
+    return out;
+  }
+  // Everything that has to move together with the given objects: joined parts, assembly mates, and whatever rests only on them.
   function moveSet(list,start){
-    const set=new Set(), add=i=>unit(list,i).forEach(j=>set.add(j));
+    const set=new Set();
+    const add=i=>{
+      const queue=[i];
+      while(queue.length){
+        const k=queue.pop();
+        if(set.has(k)) continue;
+        set.add(k);
+        list.forEach((p,j)=>{if(!set.has(j)&&((list[k].group&&p.group===list[k].group)||(list[k].link&&p.link===list[k].link)))queue.push(j)});
+      }
+    };
     start.forEach(add);
     for(let size=-1;size!==set.size;){
       size=set.size;
-      const keys=new Set([...set].map(i=>key(list,i)));
-      list.forEach((o,i)=>{
-        if(set.has(i)) return;
-        if(keys.has(supportUnit(list,i))||(o.name==='門'&&keys.has(doorUnit(list,i)))) add(i);
-      });
+      for(const j of dependents(list,[...set])) add(j);
     }
     return set;
   }
+  // Drop assembly ids that no longer tie two or more objects together.
+  function tidyLinks(list){
+    const count=new Map();
+    list.forEach(o=>{if(o.link)count.set(o.link,(count.get(o.link)||0)+1)});
+    return list.map(o=>{if(o.link&&count.get(o.link)<2){const {link,...rest}=o;return rest}return o});
+  }
+  // Is the point inside the object's footprint?
+  const contains=(o,x,y)=>{const P=footprint(o);return P.every((p,i)=>{const q=P[(i+1)%P.length];return (q[0]-p[0])*(y-p[1])-(q[1]-p[1])*(x-p[0])>=-EPS})};
 
   function touching(a,b){
     if(!near(a.z||0,b.z||0)) return false;
@@ -145,9 +178,9 @@
       const i=queue.shift();
       for(let j=0;j<list.length;j++){
         const a=list[i], b=list[j];
-        if(i===j||(a.group&&a.group===b.group)||!joined(a,b)||supportUnit(list,i)!==supportUnit(list,j)) continue;
+        if(i===j||(a.group&&a.group===b.group)||!joined(a,b)) continue;
         const id=a.group||b.group||nextGroup(list), members=[...unit(list,i),...unit(list,j)];
-        members.forEach(k=>{list[k].group=id});
+        members.forEach(k=>{list[k].group=id;list[k].color=b.color});
         queue.push(...members);
       }
     }
@@ -269,9 +302,11 @@
       if(!Number.isInteger(o.rot)||o.rot<0||o.rot>3)throw Error('物件方向不正確');
       if(!turnable(o.shape))o.rot=0;
       if(!Number.isInteger(o.group)||o.group<1)delete o.group;
+      if(!Number.isInteger(o.link)||o.link<1)delete o.link;
       s.objects.push(o);
     }
-    s.objects=split(s.objects);
+    s.objects=tidyLinks(split(s.objects));
+    for(const o of s.objects) if(o.group) o.color=s.objects.find(p=>p.group===o.group).color;
     const reason=problem(s.objects,s.room);
     if(reason)throw Error(`配置不正確：${reason}`);
     if(!Array.isArray(raw.arrows||[])||(raw.arrows||[]).length>s.room[0]*s.room[1]+2*(s.room[0]+s.room[1])+4)throw Error('箭頭資料不正確');
@@ -284,7 +319,7 @@
     else s.objects.forEach(o=>{s.presets=remember(s.presets,o)});
     return s;
   }
-  const api={specs,dirs,floor,top,overlap,SHAPES,shapeOf,turnable,footprint,flat,centroid,rotate,shapesOverlap,mergeable,joined,unit,supportUnit,doorUnit,problem,moveSet,touching,merge,split,snapOffsets,order,remember,validArrow,normalize};
+  const api={specs,dirs,floor,top,overlap,supports,dependents,tidyLinks,contains,SHAPES,shapeOf,turnable,footprint,flat,centroid,rotate,shapesOverlap,mergeable,joined,unit,doorUnit,problem,moveSet,touching,merge,split,snapOffsets,order,remember,validArrow,normalize};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   global.Room45Model=api;
 })(typeof window!=='undefined'?window:globalThis);
