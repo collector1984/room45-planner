@@ -60,8 +60,10 @@ function drawBox(c,i,exporting){
   polygon(c,[project(e.p[0],e.p[1],z),project(e.q[0],e.q[1],z),project(e.q[0],e.q[1],t),project(e.p[0],e.p[1],t)],f,f,1);
  }
  const topPts=info.map(e=>project(e.p[0],e.p[1],t)),topFill=shade(color,1.12);
- polygon(c,topPts,topFill,topFill,1);
  const mates=o.group?state.objects.filter(p=>p!==o&&p.group===o.group):[];
+ // a top completely covered by a joined object standing on it is not drawn, so no light line shows between them
+ const covered=mates.some(m=>near(m.z||0,t)&&info.every(e=>M.contains(m,e.p[0],e.p[1])));
+ if(!covered)polygon(c,topPts,topFill,topFill,1);
  const seam=seams(info,mates),line=(p,q,zp)=>{const s=project(p[0],p[1],zp),e=project(q[0],q[1],zp);c.moveTo(s.x,s.y);c.lineTo(e.x,e.y)};
  const at=(k,v)=>seam[k].horiz?[v,seam[k].c]:[seam[k].c,v];
  const span=k=>[Math.min(info[k].p[seam[k].i],info[k].q[seam[k].i]),Math.max(info[k].p[seam[k].i],info[k].q[seam[k].i])];
@@ -71,6 +73,7 @@ function drawBox(c,i,exporting){
  c.save();c.strokeStyle=topFill;c.lineWidth=2;c.beginPath();
  info.forEach((e,k)=>{if(seam[k])for(const [lo,hi,mt] of seam[k].out)if(Math.abs(mt-t)<EPS)line(at(k,lo),at(k,hi),t)});
  c.stroke();c.restore();
+ if(o.group&&!active&&!tied)return; // a joined object is drawn without any lines; only light and shade show its shape
  c.strokeStyle=active?'#2465f4':tied?'#e07b00':'#505056';c.lineWidth=active?3:tied?2.5:1.5;c.lineCap='round';c.lineJoin='round';c.beginPath();
  info.forEach((e,k)=>{
   for(const level of visible(e.n)?[t,z]:[t]){
@@ -360,7 +363,7 @@ function moveDrag(p){
  const {i,start,set,unit}=drag,o=start[i],[rw,rd]=state.room;
  // heights to try: where it is now; for a lifted object also the top of whatever is under its centre, then the floor
  const heights=[tidy(o.z||0)];
- if((o.z||0)>0&&!o.link){
+ if((o.z||0)>0&&!o.link&&set.every(j=>(start[j].z||0)>0)){
   const tops=[...new Set(start.filter((v,j)=>!set.includes(j)&&v.name==='物件').map(M.top))].sort((m,n)=>n-m);
   for(const t of tops){
    const r=unproject(p,t+o.h),cx=r.x+drag.ox+o.w/2,cy=r.y+drag.oy+o.d/2;
