@@ -82,6 +82,19 @@ ok([box('底',2,2,{shape:'circle',w:2,d:2,h:1}),box('上',2.3,2.3,{z:1,w:.9,d:.9
 assert.equal(M.normalize({room,objects:[{...legs[0],link:7},{...plane,link:7}]}).objects[0].link,7);
 assert.equal(M.normalize({room,objects:[{...legs[0],link:7}]}).objects[0].link,undefined);
 
+// ---- same-named objects join side by side at any height, and when stacked ----
+const step=(n,x,z,h)=>box('樓梯',x,1,{z,h,w:1,d:2,color:'#889988'});
+let stairs=M.merge([step(1,1,0,1),step(2,2,0,2),step(3,3,0,3)],[0]);
+assert(stairs.every(o=>o.group&&o.group===stairs[0].group),'side by side, different heights');
+let pile=M.merge([step(1,1,0,1),box('樓梯',1,1,{z:1,w:1,d:2,h:1}),box('樓梯',1,1,{z:2,w:1,d:1,h:1})],[0]);
+assert(pile.every(o=>o.group&&o.group===pile[0].group),'stacked blocks join');
+assert(!M.merge([step(1,1,0,1),box('樓梯',1,1,{z:1.5,w:1,d:2,h:1})],[0])[0].group,'floating does not join');
+assert(!M.merge([step(1,1,0,1),box('扶手',1,1,{z:1,w:1,d:2,h:1})],[0])[0].group,'other names do not join');
+assert(!M.merge([step(1,1,0,1),step(2,2,1,1)],[0])[0].group,'only touching at an edge, at different heights: no');
+assert.deepEqual([...M.moveSet(pile,[2])].sort(),[0,1,2],'a joined pile moves as one');
+const joinedStairs=M.normalize({room,objects:stairs});
+assert(joinedStairs.objects.every(o=>o.group===joinedStairs.objects[0].group),'groups survive a save and load');
+
 // ---- joined objects share one colour ----
 list=M.merge([box('甲',1,1,{color:'#112233'}),box('甲',3,1,{color:'#aabbcc'})],[0]);
 assert.deepEqual(list.map(o=>o.color),['#aabbcc','#aabbcc'],'the neighbour colour wins');

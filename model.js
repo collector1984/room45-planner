@@ -158,8 +158,11 @@
   }
   // Only rectangles and semicircles join; the straight side of a semicircle must lie on the joint.
   const joinable = new Set(['rect','semi']);
-  const mergeable = (a,b) => a.name===b.name && a.name!=='門' && a.label===b.label && near(a.z||0,b.z||0) && joinable.has(shapeOf(a)) && joinable.has(shapeOf(b));
+  const mergeable = (a,b) => a.name===b.name && a.name!=='門' && a.label===b.label && joinable.has(shapeOf(a)) && joinable.has(shapeOf(b));
+  // Same-named objects also join when one stands on the other (steps of a staircase, say).
+  const stacked = (a,b) => (near(a.z||0,top(b))||near(b.z||0,top(a))) && contactOverlap(a,b);
   function contact(a,b){
+    if(!near(a.z||0,b.z||0)) return false;
     const sa=shapeOf(a), sb=shapeOf(b);
     if(sa==='rect'&&sb==='rect') return touching(a,b);
     if(sa==='semi'&&sb==='semi'){const f=flat(a),g=flat(b);return f.n[0]===-g.n[0]&&f.n[1]===-g.n[1]&&near(f.c,g.c)&&near(f.lo,g.lo)&&near(f.hi,g.hi)}
@@ -168,7 +171,7 @@
     const from=f.n[1]!==0?r.x:r.y, len=f.n[1]!==0?r.w:r.d;
     return near(side,f.c)&&f.lo>=from-EPS&&f.hi<=from+len+EPS;
   }
-  const joined = (a,b) => mergeable(a,b)&&contact(a,b);
+  const joined = (a,b) => mergeable(a,b)&&(contact(a,b)||stacked(a,b));
   const nextGroup = list => list.reduce((m,o)=>Math.max(m,o.group||0),0)+1;
 
   // Merge the given objects with every same-named neighbour they touch.
