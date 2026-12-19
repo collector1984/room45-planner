@@ -17,9 +17,9 @@
 <p id="status" role="status"></p>
 <div class="canvas-wrap"><canvas id="canvas" width="1100" height="760" aria-label="45 度房間配置圖"></canvas></div>
 <section class="panel"><strong>選取的物件</strong>
-<div class="row"><label>寬 <input id="ew" type="number" min="0.1" max="24" step="0.1" disabled></label><label>深 <input id="ed" type="number" min="0.1" max="24" step="0.1" disabled></label><label>高 <input id="eh" type="number" min="0.1" max="24" step="0.1" disabled></label><button id="resize" disabled>更新尺寸</button></div>
+<div class="row"><label>離地 <input id="ez" type="number" min="0" max="24" step="0.1" disabled></label><label>寬 <input id="ew" type="number" min="0.1" max="24" step="0.1" disabled></label><label>深 <input id="ed" type="number" min="0.1" max="24" step="0.1" disabled></label><label>高 <input id="eh" type="number" min="0.1" max="24" step="0.1" disabled></label><button id="resize" disabled>更新尺寸</button></div>
 <div class="row"><label>顯示名稱 <input id="label" type="text" maxlength="30"></label><label>物件說明 <textarea id="description" maxlength="300" placeholder="例如：胡桃木矮櫃，雙開門，表面有黃銅把手"></textarea></label><button id="rename">更新名稱與說明</button></div>
-<div class="row"><label>變更顏色 <input id="object-color" type="color" disabled></label><button id="rotate" disabled>旋轉 90°</button><button id="unmerge" disabled>解除合併</button><button id="delete">刪除選取項目</button></div></section>
+<div class="row"><label>變更顏色 <input id="object-color" type="color" disabled></label><button id="rotate" disabled>旋轉 90°</button><button id="pick" aria-pressed="false">加選</button><button id="assemble" disabled>組合</button><button id="disassemble" disabled>拆開</button><button id="unmerge" disabled>解除合併</button><button id="delete">刪除選取項目</button></div></section>
 <section class="panel row"><button id="add">放在中央</button><button id="save">下載配置 JSON</button><label class="file">讀取配置 JSON<input id="load" type="file" accept=".json,application/json"></label><button id="png">匯出 A1111 PNG</button></section>
 <section class="panel"><strong>已放置物件與出口</strong><ul id="items"></ul></section>
-<script src="model.js?v=0.10"></script><script src="app.js?v=0.10"></script></main></body></html>
+<script src="model.js?v=0.11"></script><script src="app.js?v=0.11"></script></main></body></html>
