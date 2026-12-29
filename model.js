@@ -9,6 +9,10 @@
   const legacy = {'床':'#b58ab6','桌':'#aa784f','櫃':'#7298a9','人物':'#6b9b86'};
   const dirs = {'↑':[0,-1],'→':[1,0],'↓':[0,1],'←':[-1,0]};
   const EPS = 1e-6;
+  // Camera: the yaw is always 45 degrees; the pitch is 45 or 30. a = horizontal factor, K = floor depth factor, C = height factor.
+  // screen x = a*(x-y), screen y = K*(x+y) - C*z, all multiplied by the scale (pixels per grid unit).
+  const ANGLES = [45,30];
+  const view = angle => angle===30?{angle:30,a:Math.SQRT1_2,K:Math.SQRT1_2*.5,C:Math.sqrt(.75)}:{angle:45,a:Math.SQRT1_2,K:.5,C:Math.SQRT1_2};
   const number = n => typeof n==='number' && Number.isFinite(n);
   const color = c => typeof c==='string' && c.length===7 && /^#[0-9a-f]{6}$/i.test(c);
   const near = (a,b) => Math.abs(a-b)<EPS;
@@ -230,8 +234,8 @@
   }
 
   // Painter's order: walls first, then back-to-front / bottom-to-top.
-  function hexagon(o){
-    const a=Math.SQRT1_2, p=(x,y,z)=>[a*(x-y),.5*(x+y)-a*z], {x,y,w,d,h}=o, z=o.z||0;
+  function hexagon(o,v){
+    const {a,K,C}=v, p=(x,y,z)=>[a*(x-y),K*(x+y)-C*z], {x,y,w,d,h}=o, z=o.z||0;
     return [p(x,y,z+h),p(x+w,y,z+h),p(x+w,y,z),p(x+w,y+d,z),p(x,y+d,z),p(x,y+d,z+h)];
   }
   function screenOverlap(a,b){
@@ -245,8 +249,8 @@
   function behind(a,b){
     return a.x+a.w<=b.x+EPS||a.y+a.d<=b.y+EPS||(a.z||0)+a.h<=(b.z||0)+EPS;
   }
-  function sortSolids(list,ids){
-    const hex=ids.map(i=>hexagon(list[i])), after=ids.map(()=>[]), waiting=ids.map(()=>0);
+  function sortSolids(list,ids,v){
+    const hex=ids.map(i=>hexagon(list[i],v)), after=ids.map(()=>[]), waiting=ids.map(()=>0);
     for(let m=0;m<ids.length;m++) for(let n=m+1;n<ids.length;n++){
       if(!screenOverlap(hex[m],hex[n])) continue;
       const a=list[ids[m]], b=list[ids[n]];
@@ -262,9 +266,9 @@
     }
     return result;
   }
-  function order(list){
-    const ids=wall=>list.map((_,i)=>i).filter(i=>(list[i].name==='牆面')===wall);
-    return [...sortSolids(list,ids(true)),...sortSolids(list,ids(false))];
+  function order(list,angle){
+    const v=view(angle), ids=wall=>list.map((_,i)=>i).filter(i=>(list[i].name==='牆面')===wall);
+    return [...sortSolids(list,ids(true),v),...sortSolids(list,ids(false),v)];
   }
 
   // Name shortcuts: one entry per name, holding its latest settings.
@@ -283,7 +287,8 @@
   }
   function normalize(raw){
     if(!raw||!Array.isArray(raw.room)||raw.room.length!==2||!raw.room.every(n=>Number.isInteger(n)&&n>=2&&n<=24))throw Error('房間須為 2–24 整格');
-    const s={room:[...raw.room],objects:[],holes:[],arrows:[],presets:[]};
+    if(raw.angle!==undefined&&!ANGLES.includes(raw.angle))throw Error('角度只能是 45 或 30');
+    const s={room:[...raw.room],angle:raw.angle||45,objects:[],holes:[],arrows:[],presets:[]};
     if(!Array.isArray(raw.objects)||raw.objects.length>500)throw Error('物件資料不正確');
     if(!Array.isArray(raw.holes||[])||(raw.holes||[]).length>s.room[0]*s.room[1])throw Error('地板資料不正確');
     for(const k of raw.holes||[]){if(typeof k!=='string'||!/^\d+,\d+$/.test(k)||s.holes.includes(k))throw Error('地板格位不正確');let [x,y]=k.split(',').map(Number);if(x>=s.room[0]||y>=s.room[1])throw Error('地板格位超出房間');s.holes.push(k)}
@@ -322,7 +327,7 @@
     else s.objects.forEach(o=>{s.presets=remember(s.presets,o)});
     return s;
   }
-  const api={specs,dirs,floor,top,overlap,supports,dependents,tidyLinks,contains,SHAPES,shapeOf,turnable,footprint,flat,centroid,rotate,shapesOverlap,mergeable,joined,unit,doorUnit,problem,moveSet,touching,merge,split,snapOffsets,order,remember,validArrow,normalize};
+  const api={ANGLES,view,specs,dirs,floor,top,overlap,supports,dependents,tidyLinks,contains,SHAPES,shapeOf,turnable,footprint,flat,centroid,rotate,shapesOverlap,mergeable,joined,unit,doorUnit,problem,moveSet,touching,merge,split,snapOffsets,order,remember,validArrow,normalize};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   global.Room45Model=api;
 })(typeof window!=='undefined'?window:globalThis);

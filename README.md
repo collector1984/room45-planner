@@ -66,3 +66,10 @@ py -m unittest discover -s tests -p test_python.py
 ```
 
 Node 測試供開發時使用；一般使用者不需安裝 Node。規則與驗收案例見 `SPEC.md`。
+
+## v0.13：視角切換與製圖匯出
+
+- **視角**：水平轉角固定 45°，俯角可切換 45° 或 30°（30° 的地板格正好 2:1）。舊配置預設 45°；格座標與尺寸不因視角改變。視角隨配置 JSON 的 `angle` 儲存。
+- **匯出製圖 PNG＋投影 JSON**：按一次下載兩個檔案，檔名含同一個匯出編號（`room45-clean-<編號>.png` / `.json`）。PNG 為 1600×900 透明底，只含地板、牆和物件（不含出口箭頭、標籤、UI）。
+- **每格寬度固定**：預設 64 px（可在畫面上改），30° 與 45° 相同；內容超出 1600×900 時才等比縮小，並在 `exportScale` 與狀態列註明。
+- **投影資料** `projection`：`origin`（格座標 (0,0,0) 在 PNG 的像素位置）、`axisX`／`axisY`／`axisZ`（每 +1 格或 +1 高度的像素位移）、`crop`、`cellWidthPx`、`game`（縮成 800×450、放在 1280×720 畫面的 (240, 80)）。換算：`像素 = origin + x*axisX + y*axisY + z*axisZ`；格 (cx, cy) 的腳底中心取 (cx+0.5, cy+0.5, 0)。JSON 也可重新讀入 Planner。

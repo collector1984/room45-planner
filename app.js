@@ -1,10 +1,11 @@
 'use strict';
 const M=window.Room45Model,canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d');
 const el=id=>document.getElementById(id),fields=Object.fromEntries(['rw','rd','w','d','h'].map(id=>[id,el(id)]));
-function makeLayer(){const layer=document.createElement('canvas');layer.width=canvas.width;layer.height=canvas.height;return layer}
-const wallLayer=makeLayer(),wallCtx=wallLayer.getContext('2d'),WALL_OPACITY=0.4;
+function makeLayer(w=canvas.width,h=canvas.height){const layer=document.createElement('canvas');layer.width=w;layer.height=h;return layer}
+const wallLayer=makeLayer(),WALL_OPACITY=0.4;
 const say=message=>{el('status').textContent=message};
-let state={room:[12,9],objects:[],holes:[],arrows:[],presets:[]},selected=null,kind='物件',shape='rect',newRot=0,direction=null,mode='place',drag=null,removing=false,picked=new Set(),pickMode=false,scale=48,origin={x:550,y:110};
+let state={room:[12,9],angle:45,objects:[],holes:[],arrows:[],presets:[]},selected=null,kind='物件',shape='rect',newRot=0,direction=null,mode='place',drag=null,removing=false,picked=new Set(),pickMode=false,scale=48,origin={x:550,y:110};
+let V=M.view(45);
 const a=Math.SQRT1_2,clamp=(v,min,max)=>Math.min(max,Math.max(min,v)),round1=v=>Math.round(v*10)/10,tidy=v=>Math.round(v*1e6)/1e6;
 const near=(p,q)=>Math.abs(p-q)<1e-6;
 const SHAPE_NAMES={rect:'矩形',circle:'圓形',semi:'半圓',rtri:'直角三角',itri:'等腰三角'};
@@ -14,12 +15,13 @@ const TURN_NAMES={semi:['弧朝右上','弧朝右下','弧朝左下','弧朝左�
 /* ---------- projection and drawing ---------- */
 function fit(){
  if(drag)return; // keep the view still while dragging
- const [rw,rd]=state.room;scale=Math.min(48,(canvas.width-80)/(a*(rw+rd+4)),(canvas.height-145)/(.5*(rw+rd+2)));
- for(const o of state.objects){const rise=a*M.top(o)-.5*(o.x+o.y);if(rise>0)scale=Math.min(scale,70/rise)} // keep tall stacks on screen
+ V=M.view(state.angle);
+ const [rw,rd]=state.room;scale=Math.min(48,(canvas.width-80)/(a*(rw+rd+4)),(canvas.height-145)/(V.K*(rw+rd+2)));
+ for(const o of state.objects){const rise=V.C*M.top(o)-V.K*(o.x+o.y);if(rise>0)scale=Math.min(scale,70/rise)} // keep tall stacks on screen
  origin={x:canvas.width/2+scale*a*(rd-rw)/2,y:110}
 }
-function project(x,y,z=0){return{x:origin.x+scale*a*(x-y),y:origin.y+scale*.5*(x+y)-scale*a*z}}
-function unproject(p,z=0){const dx=(p.x-origin.x)/(scale*a),dy=(p.y+scale*a*z-origin.y)/(scale*.5);return{x:(dx+dy)/2,y:(dy-dx)/2}}
+function project(x,y,z=0){return{x:origin.x+scale*a*(x-y),y:origin.y+scale*V.K*(x+y)-scale*V.C*z}}
+function unproject(p,z=0){const dx=(p.x-origin.x)/(scale*a),dy=(p.y+scale*V.C*z-origin.y)/(scale*V.K);return{x:(dx+dy)/2,y:(dy-dx)/2}}
 function point(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height}}
 function trace(c,pts){c.beginPath();c.moveTo(pts[0].x,pts[0].y);for(const p of pts.slice(1))c.lineTo(p.x,p.y);c.closePath()}
 function polygon(c,pts,fill,stroke='#555',width=1){trace(c,pts);c.fillStyle=fill;c.fill();c.lineWidth=width;c.strokeStyle=stroke;c.stroke()}
@@ -130,20 +132,22 @@ function drawArrow(c,arrow,active,showLabel=true){
  polygon(c,shape,active?'#2465f4':'#2e9e5b',active?'#143a8f':'#17512f',2);
  if(showLabel){const label=arrow.label||'出口',mid=project(x,y);c.font='bold 16px sans-serif';const tw=c.measureText(label).width;c.fillStyle='#fffef2';c.fillRect(mid.x+8,mid.y-39,tw+10,24);c.strokeStyle='#777';c.lineWidth=1;c.strokeRect(mid.x+8,mid.y-39,tw+10,24);c.fillStyle='#1a2527';c.textAlign='left';c.fillText(label,mid.x+13,mid.y-21)}
 }
-function draw(exporting=false,target=ctx){
- const ctx=target;
- fit();
- ctx.clearRect(0,0,canvas.width,canvas.height);
- if(!exporting){ctx.fillStyle='#f7f6f0';ctx.fillRect(0,0,canvas.width,canvas.height)}
+// cam (optional): a fixed camera for exports {w,h,scale,origin,clean}; without it the view is fitted to the screen canvas.
+function draw(exporting=false,target=ctx,cam=null){
+ const ctx=target,W=cam?cam.w:canvas.width,H=cam?cam.h:canvas.height;
+ if(cam){scale=cam.scale;origin=cam.origin;V=M.view(state.angle)}else fit();
+ const layer=cam?makeLayer(W,H):wallLayer,layerCtx=layer.getContext('2d');
+ ctx.clearRect(0,0,W,H);
+ if(!exporting){ctx.fillStyle='#f7f6f0';ctx.fillRect(0,0,W,H)}
  const [rw,rd]=state.room;
  for(let y=-1;y<=rd;y++)for(let x=-1;x<=rw;x++){const pts=[project(x,y),project(x+1,y),project(x+1,y+1),project(x,y+1)],candidate=!exporting&&mode==='arrow'&&direction&&M.validArrow(state,{x,y,direction});if(M.floor(state,x,y))polygon(ctx,pts,'#ebe4d0','#ada89b',1);else if(!exporting)polygon(ctx,pts,candidate?'#ffdb8f':'#e0e2db',candidate?'#ba6b1e':'#c5c7c0',candidate?2:1)}
- const ordered=M.order(state.objects),wall=i=>state.objects[i].name==='牆面';
- wallCtx.clearRect(0,0,wallLayer.width,wallLayer.height);
- drawSolids(wallCtx,ordered.filter(wall),exporting);
- ctx.save();ctx.globalAlpha=WALL_OPACITY;ctx.drawImage(wallLayer,0,0);ctx.restore();
+ const ordered=M.order(state.objects,state.angle),wall=i=>state.objects[i].name==='牆面';
+ layerCtx.clearRect(0,0,layer.width,layer.height);
+ drawSolids(layerCtx,ordered.filter(wall),exporting);
+ ctx.save();ctx.globalAlpha=WALL_OPACITY;ctx.drawImage(layer,0,0);ctx.restore();
  drawSolids(ctx,ordered.filter(i=>!wall(i)),exporting);
- for(let i=0;i<state.arrows.length;i++)drawArrow(ctx,state.arrows[i],!exporting&&selected?.type==='arrow'&&selected.index===i,!exporting);
- if(!exporting){ctx.textAlign='left';ctx.font='17px sans-serif';ctx.fillStyle='#24282b';ctx.fillText(`45° 俯角 / 45° 水平轉角 · 房間 ${rw} × ${rd} 格`,15,28)}
+ if(!cam?.clean)for(let i=0;i<state.arrows.length;i++)drawArrow(ctx,state.arrows[i],!exporting&&selected?.type==='arrow'&&selected.index===i,!exporting);
+ if(!exporting){ctx.textAlign='left';ctx.font='17px sans-serif';ctx.fillStyle='#24282b';ctx.fillText(`${state.angle}° 俯角 / 45° 水平轉角 · 房間 ${rw} × ${rd} 格`,15,28)}
 }
 
 /* ---------- panels ---------- */
@@ -153,6 +157,7 @@ function render(){
  el('object-color').disabled=!item;el('object-color').value=item?item.color.toLowerCase():'#000000';
  for(const [id,k] of [['ew','w'],['ed','d'],['eh','h']]){el(id).disabled=!item;el(id).value=item?item[k]:''}
  el('resize').disabled=!item;el('ez').disabled=!item;el('ez').value=item?(item.z||0):'';el('pick').setAttribute('aria-pressed',String(pickMode));el('assemble').disabled=picked.size<2;el('disassemble').disabled=!item?.link;el('rotate').disabled=!item||!M.turnable(M.shapeOf(item));el('unmerge').disabled=!item?.group;
+ for(const n of [45,30])el(`angle${n}`).setAttribute('aria-pressed',String(state.angle===n));
  draw();
  const ul=el('items');ul.replaceChildren();const groups=[],links=[];
  state.objects.forEach((o,i)=>{
@@ -344,7 +349,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Delete'&&!['INPUT','TEXTAREA
 
 /* ---------- pointer ---------- */
 function hitFace(p){
- for(const i of M.order(state.objects).reverse()){
+ for(const i of M.order(state.objects,state.angle).reverse()){
   const f=faces(state.objects[i]);
   trace(ctx,f.top);if(ctx.isPointInPath(p.x,p.y))return{i,face:2};
   for(const side of f.sides){trace(ctx,side);if(ctx.isPointInPath(p.x,p.y))return{i,face:0}}
@@ -432,6 +437,48 @@ el('load').onchange=async e=>{
  }catch(err){say(`讀取失敗：${err.message}`)}
  e.target.value=''
 };
+for(const n of [45,30])el(`angle${n}`).onclick=()=>{if(state.angle===n)return;state.angle=n;persist();render();say(`已切換為 ${n}° 俯角。物件的格座標與尺寸不變。`)};
+const pad2=n=>String(n).padStart(2,'0');
+function exportId(){const t=new Date();return `${t.getFullYear()}${pad2(t.getMonth()+1)}${pad2(t.getDate())}-${pad2(t.getHours())}${pad2(t.getMinutes())}${pad2(t.getSeconds())}`}
+// Bounding box of everything drawn (floor and objects) under the current camera.
+function contentBounds(){
+ const pts=[],[rw,rd]=state.room;
+ for(let y=0;y<rd;y++)for(let x=0;x<rw;x++)if(M.floor(state,x,y))for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]])pts.push(project(x+u,y+v));
+ for(const o of state.objects){const f=faces(o);pts.push(...f.top,...f.sides.flat())}
+ const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);
+ return{minx:Math.min(...xs)-3,maxx:Math.max(...xs)+3,miny:Math.min(...ys)-3,maxy:Math.max(...ys)+3};
+}
+// Clean 1600x900 transparent base image plus the projection data that belongs to exactly this image.
+function cleanExport(){
+ const cell=Number(el('cellpx').value);
+ if(!Number.isFinite(cell)||cell<16||cell>256)return say('每格寬須為 16–256 px。');
+ const W=1600,H=900,unit=cell/(2*a),keep={scale,origin:{...origin}};
+ scale=unit;origin={x:0,y:0};V=M.view(state.angle);
+ const b=contentBounds(),bw=b.maxx-b.minx,bh=b.maxy-b.miny,f=Math.min(1,W/bw,H/bh);
+ const cam={w:W,h:H,scale:unit*f,origin:{x:(W-bw*f)/2-b.minx*f,y:(H-bh*f)/2-b.miny*f},clean:true};
+ const out=makeLayer(W,H);draw(true,out.getContext('2d'),cam);
+ const k=cam.scale,id=exportId(),pngName=`room45-clean-${id}.png`,jsonName=`room45-clean-${id}.json`;
+ const projection={
+  note:'screen pixel = origin + x*axisX + y*axisY + z*axisZ, in grid units (x,y,z). Floor cell (cx,cy) centre = (cx+0.5, cy+0.5, 0). Pixel positions refer to the PNG of the same exportId.',
+  yaw:45,pitch:state.angle,
+  canvas:{width:W,height:H},
+  cellWidthPx:2*a*k,cellHeightPx:2*V.K*k,requestedCellWidthPx:cell,exportScale:f,
+  origin:{x:cam.origin.x,y:cam.origin.y},
+  axisX:[a*k,V.K*k],axisY:[-a*k,V.K*k],axisZ:[0,-V.C*k],
+  crop:{x:b.minx*f+cam.origin.x,y:b.miny*f+cam.origin.y,width:bw*f,height:bh*f},
+  game:{screen:[1280,720],imageScale:.5,imageSize:[800,450],imagePosition:[240,80]}
+ };
+ scale=keep.scale;origin=keep.origin;render();
+ {
+  out.toBlob(blob=>{
+   if(!blob)return say('PNG 匯出失敗。');
+   download(blob,pngName);
+   setTimeout(()=>download(new Blob([JSON.stringify({...state,exportId:id,pngFile:pngName,projection},null,2)],{type:'application/json'}),jsonName),400);
+   say(`已匯出編號 ${id}：${pngName} 與 ${jsonName}。兩個檔案要一起使用。${f<1?`（內容超出 1600×900，已縮小為 ${Math.round(f*100)}%，實際每格寬 ${Math.round(2*a*k)} px。）`:''}`);
+  },'image/png');
+ }
+}
+el('clean').onclick=cleanExport;
 el('png').onclick=()=>{const output=makeLayer();draw(true,output.getContext('2d'));output.toBlob(blob=>{if(blob)download(blob,'room45-a1111.png');else say('PNG 匯出失敗。')},'image/png')};
 function persist(){picked.clear();pickMode=false;try{localStorage.setItem('room45-v4',JSON.stringify(state))}catch(_){say('無法自動儲存，請下載 JSON 備份。')}}
 try{const saved=localStorage.getItem('room45-v4')||localStorage.getItem('room45-v3')||localStorage.getItem('room45-v1');if(saved){state=M.normalize(JSON.parse(saved));fields.rw.value=state.room[0];fields.rd.value=state.room[1]}}catch(err){say(`舊配置無法自動讀取：${err.message}。請備份原 JSON。`)}
