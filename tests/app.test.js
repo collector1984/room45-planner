@@ -139,6 +139,44 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  // taking the assembly apart
  await item(1).click();await t.click('#disassemble');assert((await tobj()).every(o=>!o.link));
  await t.close();
+ // ---- 30° / 45° view and the clean 1600x900 export with its projection data ----
+ const c=await browser.newPage({viewport:{width:1280,height:900}});c.on('pageerror',e=>errors.push(e.message));
+ await c.goto(url);
+ await c.evaluate(()=>{state=Room45Model.normalize({room:[6,5],holes:['5,0'],arrows:[],objects:[{name:'物件',label:'箱',description:'',color:'#336699',shape:'rect',rot:0,x:1,y:1,z:0,w:2,d:1,h:1.5}]});render()});
+ const fs=require('fs'),pixel=async(png,x,y)=>c.evaluate(async([b64,x,y])=>{const img=new Image();img.src='data:image/png;base64,'+b64;await img.decode();const k=document.createElement('canvas');k.width=img.width;k.height=img.height;const g=k.getContext('2d');g.drawImage(img,0,0);return[img.width,img.height,...g.getImageData(Math.round(x),Math.round(y),1,1).data]},[png.toString('base64'),x,y]);
+ const cells={};
+ for(const angle of [45,30]){
+  await c.click(`#angle${angle}`);assert.equal(await c.evaluate(()=>state.angle),angle);
+  assert.match(await c.textContent('#view-note'),/45°/);
+  // tapping the top of the box still finds it under the new camera
+  await c.click('#select');
+  await c.locator('#canvas').scrollIntoViewIfNeeded();
+  const at2=await c.evaluate(()=>{const p=project(2,1.5,1.5),r=canvas.getBoundingClientRect();return{x:r.left+p.x*r.width/canvas.width,y:r.top+p.y*r.height/canvas.height}});
+  await c.evaluate(()=>{selected=null});await c.mouse.click(at2.x,at2.y);
+  assert.equal(await c.evaluate(()=>selected&&selected.index),0,`box found at ${angle}°`);
+  const downloads=[];c.on('download',d=>downloads.push(d));
+  await c.click('#clean');await c.waitForTimeout(1500);
+  assert.equal(downloads.length,2,'png and json');
+  const png=downloads.find(d=>d.suggestedFilename().endsWith('.png')),js=downloads.find(d=>d.suggestedFilename().endsWith('.json'));
+  const data=JSON.parse(fs.readFileSync(await js.path(),'utf8')),pj=data.projection,id=data.exportId;
+  assert.equal(png.suggestedFilename(),`room45-clean-${id}.png`);assert.equal(js.suggestedFilename(),`room45-clean-${id}.json`);assert.equal(data.pngFile,png.suggestedFilename());
+  assert.equal(pj.pitch,angle);assert.equal(data.angle,angle);
+  assert(Math.abs(pj.cellWidthPx-64)<1e-6,'64 px per cell at both angles');assert.equal(pj.exportScale,1);
+  const buf=fs.readFileSync(await png.path()),at3=(x,y,z=0)=>[pj.origin.x+x*pj.axisX[0]+y*pj.axisY[0]+z*pj.axisZ[0],pj.origin.y+x*pj.axisX[1]+y*pj.axisY[1]+z*pj.axisZ[1]];
+  const floorPx=await pixel(buf,...at3(4.5,3.5));assert.deepEqual(floorPx.slice(0,2),[1600,900]);assert.equal(floorPx[5],255,'floor cell centre is painted');
+  assert.equal((await pixel(buf,...at3(5.5,0.5)))[5],0,'removed floor cell stays transparent');
+  assert.equal((await pixel(buf,...at3(2,1.5,1.5)))[5],255,'box top is where the projection says');
+  assert.equal((await pixel(buf,5,5))[5],0,'margin is transparent');
+  assert(pj.crop.x>0&&pj.crop.x+pj.crop.width<1600&&pj.crop.y>0&&pj.crop.y+pj.crop.height<900,'crop box inside the canvas');
+  cells[angle]=pj;
+  c.removeAllListeners('download');
+ }
+ assert(Math.abs(cells[30].axisZ[1]/cells[30].cellWidthPx+Math.sqrt(.75)/(2*Math.SQRT1_2))<1e-9);
+ assert(Math.abs(cells[45].axisZ[1]/cells[45].cellWidthPx+.5)<1e-9);
+ assert(Math.abs(cells[30].cellHeightPx*2-cells[30].cellWidthPx)<1e-6,'30° floor cells are exactly 2:1');
+ // the angle is saved with the layout
+ assert.equal(await c.evaluate(()=>JSON.parse(localStorage.getItem('room45-v4')).angle),30);
+ await c.close();
  assert.deepEqual(errors,[]);
  await browser.close();
  console.log('Room45 web interactions: passed');

@@ -150,3 +150,12 @@ const near2=M.snapOffsets([semi('o',2,2,0),semi('o',2.1,3.2,2)],[1],.3)[0];
 assert(Math.abs(near2.dx+.1)<1e-9&&Math.abs(near2.dy+.2)<1e-9,'halves snap');
 assert.equal(M.snapOffsets([semi('o',2,2,0),semi('o',2.1,3.2,0)],[1],.3).length,0,'no snap onto an arc');
 console.log('Room45 layout rules: passed');
+
+// ---- camera angles ----
+assert.deepEqual(M.ANGLES,[45,30]);
+assert.equal(M.view(45).K,.5);assert(Math.abs(M.view(30).K*2-M.view(30).a)<1e-12,'30° floor cell is 2:1');
+assert.equal(M.normalize({room:[6,5],objects:[]}).angle,45,'old layouts default to 45°');
+assert.equal(M.normalize({room:[6,5],angle:30,objects:[]}).angle,30);
+assert.throws(()=>M.normalize({room:[6,5],angle:60,objects:[]}),/角度/);
+assert.deepEqual(M.order([box('front',0,3,{w:8}),box('back',3,1,{w:1,h:3})],30),[1,0]);
+console.log('Room45 camera angles: passed');
